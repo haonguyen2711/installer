@@ -410,7 +410,7 @@ GetOptions(
   "paper=s"                     => \$opt_paper,
   "persistent-downloads!"       => \$opt_persistent_downloads,
   "portable"                    => \$opt_portable,
-  "prefetch:s"                  => \$opt_prefetch,
+  "prefetch|threads|j:s"         => \$opt_prefetch,
   "no-prefetch"                 => \$opt_no_prefetch,
   "print-platform|print-arch"   => \$opt_print_arch,
   "profile=s"                   => \$opt_profile,
@@ -3270,16 +3270,17 @@ the C<tlmgr paper> command.
 Install for portable use, e.g., on a USB stick.  See the
 C<instopt_portable> description below for details.
 
-=item B<-prefetch> I<jobs>[B<:>I<mb>]
+=item B<-prefetch> I<jobs>[B<:>I<mb>], B<-threads> I<jobs>[B<:>I<mb>], B<-j> I<jobs>[B<:>I<mb>]
 
 For network installs, fetch the containers in the background while
 installing, with I<jobs> downloads at a time (C<auto> for as many as
-there are processors, at most 8), and pausing while more than I<mb>
+there are processors, at most 16), and pausing while more than I<mb>
 megabytes (default 200) wait to be installed. On by default; disable
 with C<-prefetch 0>. This overrides the C<TEXLIVE_PREFETCH> environment
 variable; see below. For details on prefetching, see the C<tlmgr>
 documentation, e.g.,
 L<https://tug.org/texlive/doc/tlmgr.html#TEXLIVE_PREFETCH>.
+B<-threads> and B<-j> are aliases for B<-prefetch>.
 
 =item B<-print-platform>
 
