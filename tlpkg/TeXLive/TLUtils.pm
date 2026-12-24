@@ -5334,11 +5334,13 @@ sub give_ctan_mirror {
 
 =item C<give_nearest_ctan_mirror_base()>
 
-Find the nearest reachable CTAN mirror by opening nonblocking TCP
-connections to all http/https mirrors in C<ctan-mirrors.pl> in parallel and
-measuring connect latency.  Returns the fastest mirror base URL without a
-trailing slash, or undef if no mirror answers.  Intended for automatic
-mirror selection (as opposed to an explicitly given repository).
+Find the nearest working CTAN mirror by probing all http/https mirrors in
+C<ctan-mirrors.pl> in parallel.  When curl is available, one parallel curl
+invocation fetches C<tlpkg/texlive.tlpdb.sha512> from each mirror and the
+HTTP response time is used; otherwise nonblocking TCP connect latency is
+measured.  Returns the fastest mirror base URL without a trailing slash, or
+undef if no mirror answers.  Intended for automatic mirror selection (as
+opposed to an explicitly given repository).
 
 =cut
 
@@ -5523,14 +5525,14 @@ sub give_nearest_ctan_mirror_base {
     return undef;
   }
   my $n = @ok < $show ? scalar(@ok) : $show;
-  my @lines = ("Nearest CTAN mirrors by TCP connect latency:\n");
+  my @lines = ("Nearest CTAN mirrors (lowest latency first):\n");
   for my $i (0 .. $n - 1) {
     push @lines, sprintf("  %2d. %6.0f ms  %s\n",
                          $i + 1, $ok[$i][1] * 1000, $ok[$i][0]);
   }
   if (@ok > $n) {
     push @lines, "  ... and " . (scalar(@ok) - $n)
-                 . " more reachable mirrors (use -verbose for all)\n";
+                 . " more reachable mirrors (use -v -v for all)\n";
   }
   info(join('', @lines));
   if (defined($::opt_verbosity) && $::opt_verbosity >= 2) {
