@@ -2096,7 +2096,7 @@ is, this skips past it and throws away what it has already gone by.
 
 Prefetching is off unless C<TEXLIVE_PREFETCH> (C<JOBS[:MB]>) is set, with
 C<JOBS> other than C<0>: a number is how many downloads run at a time,
-C<auto> is as many as there are processors, capped at 8 so as not to hammer
+C<auto> is as many as there are processors, capped at 16 so as not to hammer
 the mirrors.  Even one helps, since it downloads while the installation
 unpacks.  Each gets several urls at a time so that one connection serves
 them all (see C<%BatchDownloaderArgs>).
@@ -2112,7 +2112,7 @@ Does nothing for non-NET packages, or when nothing is asked for.
 sub _prefetch_settings {
   # TEXLIVE_PREFETCH=[JOBS][:][MB].  JOBS unset or 0: off; a number: that many
   # downloads at a time; auto: as many as there are processors, except
-  # limited to 8, to be nice to the mirrors.  MB is the cache
+  # limited to 16, to be nice to the mirrors.  MB is the cache
   # budget in megabytes (default 64, 0 for no limit).  Returns the number of
   # jobs and the budget in bytes.
   my $v = $ENV{'TEXLIVE_PREFETCH'};
@@ -2129,7 +2129,7 @@ sub _prefetch_settings {
                       : `getconf _NPROCESSORS_ONLN 2>/dev/null`;
       chomp($n) if defined($n);
       $n = 4 if (!$n || $n !~ m/^[0-9]+$/ || $n < 1); # getconf not usable
-      $::tl_prefetch_nproc = ($n > 8 ? 8 : $n);
+      $::tl_prefetch_nproc = ($n > 16 ? 16 : $n);
     }
     $jobs = $::tl_prefetch_nproc;
   } elsif ($jobs !~ /^[0-9]+$/) {
