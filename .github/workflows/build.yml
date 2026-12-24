@@ -69,11 +69,12 @@ jobs:
             echo "Invalid release tag: $TAG" >&2
             exit 1
           fi
-          notes="Bản cài TeX Live tải đa luồng (tối đa 16 luồng, tùy chọn -threads/-j).
+          notes="Bản cài TeX Live tự ping chọn mirror gần nhất và tải đa luồng (tối đa 16 luồng, tùy chọn -threads/-j).
 
           - texlive-installer-parallel.zip: gói cài đặt cho Windows và Unix (giải nén, chạy install-tl-windows.bat hoặc ./install-tl).
           - texlive-installer-parallel.tar.gz: gói cho Unix.
-          - SHA256SUMS: mã kiểm tra SHA-256."
+          - SHA256SUMS: mã kiểm tra SHA-256.
+          - Tùy chọn: -threads N (số luồng tải), -no-ping-mirror (tắt ping mirror)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
