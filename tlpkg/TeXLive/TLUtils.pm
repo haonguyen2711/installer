@@ -5332,6 +5332,160 @@ sub give_ctan_mirror {
   return (give_ctan_mirror_base(@_) . "/$TeXLiveServerPath");
 }
 
+=item C<give_nearest_ctan_mirror_base()>
+
+Find the nearest reachable CTAN mirror by opening nonblocking TCP
+connections to all http/https mirrors in C<ctan-mirrors.pl> in parallel and
+measuring connect latency.  Returns the fastest mirror base URL without a
+trailing slash, or undef if no mirror answers.  Intended for automatic
+mirror selection (as opposed to an explicitly given repository).
+
+=cut
+
+sub _ctan_mirror_bases {
+  our $mirrors;
+  require("installer/ctan-mirrors.pl");
+  my (@bases, %seen);
+  for my $continent (keys %$mirrors) {
+    for my $country (keys %{$mirrors->{$continent}}) {
+      for my $url (keys %{$mirrors->{$continent}{$country}}) {
+        next if ($url !~ m!^https?://!i);
+        (my $base = $url) =~ s,/*$,,;
+        push @bases, $base if !$seen{$base}++;
+      }
+    }
+  }
+  return sort @bases;
+}
+
+sub _ping_mirror_base_list {
+  my ($bases, $timeout, $jobs) = @_;
+  require IO::Socket::INET;
+  require IO::Select;
+  require Time::HiRes;
+
+  my @pending;
+  for my $base (@$bases) {
+    my ($host, $port);
+    if ($base =~ m!^https?://\[([^\]]+)\](?::(\d+))?!i) {
+      ($host, $port) = ($1, $2);
+    } elsif ($base =~ m!^https?://([^/:]+)(?::(\d+))?!i) {
+      ($host, $port) = ($1, $2);
+    } else {
+      next;
+    }
+    $port ||= ($base =~ m!^https:!i) ? 443 : 80;
+    push @pending, [$base, $host, $port];
+  }
+
+  my @ok;
+  my %active;
+  my $selector = IO::Select->new();
+  while (@pending || %active) {
+    while (@pending && keys(%active) < $jobs) {
+      my ($base, $host, $port) = @{shift @pending};
+      my $start = Time::HiRes::time();
+      my $sock = IO::Socket::INET->new(
+        PeerHost => $host, PeerPort => $port, Proto => 'tcp',
+        Blocking => 0);
+      if (!defined($sock)) {
+        ddebug("ping_ctan_mirrors: cannot start connection to $host:$port: $!\n");
+        next;
+      }
+      my $fd = fileno($sock);
+      if (!defined($fd)) {
+        close($sock);
+        next;
+      }
+      $selector->add($sock);
+      $active{$fd} = {
+        'sock' => $sock, 'base' => $base, 'host' => $host, 'port' => $port,
+        'start' => $start, 'deadline' => $start + $timeout,
+      };
+    }
+    last if !%active;
+    my $wait = $timeout;
+    for my $a (values %active) {
+      my $left = $a->{'deadline'} - Time::HiRes::time();
+      $wait = $left if ($left < $wait);
+    }
+    $wait = 0 if ($wait < 0);
+    my @ready = $selector->can_write($wait);
+    my $now = Time::HiRes::time();
+    for my $sock (@ready) {
+      my $fd = fileno($sock);
+      my $a = defined($fd) ? delete($active{$fd}) : undef;
+      $selector->remove($sock);
+      next if (!defined($a));
+      if ($sock->connected) {
+        push @ok, [$a->{'base'}, $now - $a->{'start'}, $a->{'host'}, $a->{'port'}];
+      } else {
+        ddebug("ping_ctan_mirrors: connect to $a->{'host'}:$a->{'port'} failed\n");
+      }
+      close($sock);
+    }
+    $now = Time::HiRes::time();
+    for my $fd (keys %active) {
+      my $a = $active{$fd};
+      next if ($now < $a->{'deadline'});
+      $selector->remove($a->{'sock'});
+      close($a->{'sock'});
+      delete $active{$fd};
+      ddebug("ping_ctan_mirrors: connect to $a->{'host'}:$a->{'port'} timed out\n");
+    }
+  }
+  return \@ok;
+}
+
+sub give_nearest_ctan_mirror_base {
+  my (%opts) = @_;
+  require Time::HiRes;
+  my $timeout = $opts{'timeout'} || 2.5;
+  my $jobs = $opts{'jobs'} || 32;
+  my $show = defined($opts{'show'}) ? $opts{'show'} : 8;
+
+  my @bases = _ctan_mirror_bases();
+  if (!@bases) {
+    tlwarn("TLUtils::give_nearest_ctan_mirror_base: no mirrors in ctan-mirrors.pl\n");
+    return undef;
+  }
+  info("Pinging " . scalar(@bases) . " CTAN mirrors (TCP connect, $jobs parallel, "
+       . "${timeout}s timeout) to find the nearest one...\n");
+  my $start = Time::HiRes::time();
+  my $res = _ping_mirror_base_list(\@bases, $timeout, $jobs);
+  my $elapsed = Time::HiRes::time() - $start;
+  my @ok = sort { $a->[1] <=> $b->[1] || $a->[0] cmp $b->[0] } @$res;
+  if (!@ok) {
+    tlwarn("TLUtils::give_nearest_ctan_mirror_base: none of the "
+           . scalar(@bases) . " CTAN mirrors answered within ${timeout}s, "
+           . "falling back to mirror.ctan.org\n");
+    return undef;
+  }
+  my $n = @ok < $show ? scalar(@ok) : $show;
+  my @lines = ("Nearest CTAN mirrors by TCP connect latency:\n");
+  for my $i (0 .. $n - 1) {
+    push @lines, sprintf("  %2d. %6.0f ms  %s\n",
+                         $i + 1, $ok[$i][1] * 1000, $ok[$i][0]);
+  }
+  if (@ok > $n) {
+    push @lines, "  ... and " . (scalar(@ok) - $n)
+                 . " more reachable mirrors (use -verbose for all)\n";
+  }
+  info(join('', @lines));
+  if (defined($::opt_verbosity) && $::opt_verbosity >= 2) {
+    my @all = ("All reachable CTAN mirrors:\n");
+    for my $i (0 .. $#ok) {
+      push @all, sprintf("  %3d. %6.0f ms  %s\n",
+                         $i + 1, $ok[$i][1] * 1000, $ok[$i][0]);
+    }
+    info(join('', @all));
+  }
+  my $best = $ok[0][0];
+  info(sprintf("Selected nearest CTAN mirror: %s (%.0f ms; %d of %d reachable in %.1fs)\n",
+               $best, $ok[0][1] * 1000, scalar(@ok), scalar(@bases), $elapsed));
+  return $best;
+}
+
 =item C<create_mirror_list()>
 
 =item C<extract_mirror_entry($listentry)>
