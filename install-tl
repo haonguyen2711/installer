@@ -302,6 +302,7 @@ my $opt_no_prefetch;
 my $opt_nonadmin = 0;
 my $opt_paper = "";
 my $opt_persistent_downloads = 1;
+my $opt_ping_mirror;           # default: ping mirrors when auto-selecting
 my $opt_portable = 0;
 my $opt_prefetch;
 my $opt_print_arch = 0;
@@ -416,6 +417,7 @@ GetOptions(
   "profile=s"                   => \$opt_profile,
   "scheme|s=s"                  => \$opt_scheme,
   "select-repository"           => \$::opt_select_repository,
+  "ping-mirror|fast-mirror|nearest-mirror!" => \$opt_ping_mirror,
   "src-install!"                => \$opt_src_install,
   "strict!"                     => \$opt_strict,
   "tcl",                       # handled by wrapper
@@ -849,6 +851,18 @@ exit $status;
 sub only_load_remote {
   my $selected_location = shift;
 
+  # When the mirror is chosen automatically (ctan, mirror.ctan.org, or the
+  # default network install), ping the CTAN mirrors and use the nearest one
+  # unless -no-ping-mirror was given.  An explicit mirror URL is used as-is.
+  my $use_ping_mirror = defined($opt_ping_mirror) ? $opt_ping_mirror : 1;
+  my $nearest_base;
+  my $nearest_mirror_base = sub {
+    return $nearest_base if defined($nearest_base);
+    return undef if (!$use_ping_mirror);
+    $nearest_base = TeXLive::TLUtils::give_nearest_ctan_mirror_base();
+    return $nearest_base;
+  };
+
   # determine where we will find the distribution to install from.
   #
   $location = $opt_location;
@@ -858,9 +872,14 @@ sub only_load_remote {
     # remove any trailing tlpkg[/texlive.tlpdb] or /
     $location =~ s,/(tlpkg(/texlive\.tlpdb)?|archive)?/*$,,;
     if ($location =~ m/^ctan$/i) {
-      $location = TeXLive::TLUtils::give_ctan_mirror();
+      my $mirrorbase = $nearest_mirror_base->();
+      $location = defined($mirrorbase)
+        ? "$mirrorbase/$TeXLive::TLConfig::TeXLiveServerPath"
+        : TeXLive::TLUtils::give_ctan_mirror();
     } elsif ($location =~ m/^$TeXLiveServerURLRegexp/) {
-      my $mirrorbase = TeXLive::TLUtils::give_ctan_mirror_base();
+      my $mirrorbase = $nearest_mirror_base->();
+      $mirrorbase = TeXLive::TLUtils::give_ctan_mirror_base()
+        if !defined($mirrorbase);
       $location =~ s,^($TeXLiveServerURLRegexp|ctan$),$mirrorbase,;
     }
     $TeXLiveURL = $location;
@@ -879,7 +898,10 @@ sub only_load_remote {
         die "$0: cannot find installation source at $opt_location.\n";
       }
       # no --location given, but NET installation
-      $TeXLiveURL = $location = TeXLive::TLUtils::give_ctan_mirror();
+      my $mirrorbase = $nearest_mirror_base->();
+      $TeXLiveURL = $location = defined($mirrorbase)
+        ? "$mirrorbase/$TeXLive::TLConfig::TeXLiveServerPath"
+        : TeXLive::TLUtils::give_ctan_mirror();
       $media = 'NET';
     }
   }
@@ -3097,8 +3119,19 @@ This option allows you to choose a particular mirror from the current
 list of active CTAN mirrors. This option is supported in the C<text>
 and C<gui> installer modes, and will also offer to install
 from local media if available, or from a repository specified on the
-command line. It's useful when the (default) automatic redirection does
-not choose a good host for you.
+command line. It's useful when the automatic nearest-mirror selection or
+redirection does not choose a good host for you.
+
+=item B<-ping-mirror>, B<-no-ping-mirror>
+
+For network installs where the mirror is chosen automatically (the
+default, C<-location ctan>, or C<-location https://mirror.ctan.org>), ping
+the mirrors in C<ctan-mirrors.pl> over TCP in parallel and use the nearest
+one (lowest connection latency); the reachable mirrors and their latencies
+are printed. This is enabled by default; C<-no-ping-mirror> disables it and
+uses the C<mirror.ctan.org> redirection instead. An explicitly given mirror
+URL (C<-location URL>) is always used as-is. C<-fast-mirror> and
+C<-nearest-mirror> are aliases for C<-ping-mirror>.
 
 =item B<-all-options>
 
@@ -3272,8 +3305,8 @@ C<instopt_portable> description below for details.
 
 =item B<-prefetch> I<jobs>[B<:>I<mb>], B<-threads> I<jobs>[B<:>I<mb>], B<-j> I<jobs>[B<:>I<mb>]
 
-For network installs, fetch the containers in the background while
-installing, with I<jobs> downloads at a time (C<auto> for as many as
+For network installs, fetch many containers in parallel in the background
+while installing, with I<jobs> downloads at a time (C<auto> for as many as
 there are processors, at most 16), and pausing while more than I<mb>
 megabytes (default 200) wait to be installed. On by default; disable
 with C<-prefetch 0>. This overrides the C<TEXLIVE_PREFETCH> environment
