@@ -31,6 +31,13 @@ jobs:
           perl -I tlpkg -c tlpkg/TeXLive/TLConfig.pm
           ./install-tl -threads 4 -print-platform
 
+      - name: Test nearest-mirror ping and parallel download setup
+        run: |
+          set -o pipefail
+          ./install-tl -no-gui -N -no-installation -threads 4 2>&1 | tee mirror-ping.log
+          grep -q "Pinging .* CTAN mirrors" mirror-ping.log
+          grep -q "Selected nearest CTAN mirror:" mirror-ping.log
+
       - name: Build installer archives
         run: |
           set -euo pipefail
