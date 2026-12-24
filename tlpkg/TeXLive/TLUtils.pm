@@ -5437,6 +5437,59 @@ sub _ping_mirror_base_list {
   return \@ok;
 }
 
+sub _ping_mirror_http_curl {
+  # Use one curl invocation in parallel to fetch the small tlpdb hash file
+  # from every mirror; this measures full HTTP(S) latency, verifies the
+  # tlpdb path actually works, and lets curl do DNS lookups concurrently.
+  my ($bases, $timeout, $jobs) = @_;
+  my $curl = $::progs{'curl'};
+  return undef if (!defined($curl) || $curl eq '');
+  initialize_global_tmpdir() if (!defined($::tl_tmpdir));
+  my ($fh, $cfgfile) = File::Temp::tempfile('tlpingXXXXXX',
+                                            DIR => $::tl_tmpdir, UNLINK => 0);
+  return undef if (!defined($fh));
+  my $suffix = "/$TeXLiveServerPath/tlpkg/$DatabaseName.sha512";
+  my $max_time = $timeout + 2;
+  my $nul = nulldev();
+  print $fh "silent\n";
+  print $fh "parallel\n";
+  print $fh "parallel-max = $jobs\n";
+  print $fh "location\n";
+  print $fh "max-redirs = 3\n";
+  print $fh "connect-timeout = $timeout\n";
+  print $fh "max-time = $max_time\n";
+  print $fh "user-agent = \"texlive/curl\"\n";
+  print $fh "write-out = \"PINGRESULT %{http_code} %{time_total} %{url_effective}\\n\"\n";
+  for my $base (@$bases) {
+    print $fh "output = \"$nul\"\n";
+    print $fh "url = \"$base$suffix\"\n";
+  }
+  close($fh);
+  my $cmd = quotify_path_with_spaces($curl)
+            . " --parallel --config " . quotify_path_with_spaces($cfgfile)
+            . " 2>$nul";
+  ddebug("TLUtils::_ping_mirror_http_curl: $cmd\n");
+  my @out = `$cmd`;
+  my $ret = $?;
+  unlink($cfgfile);
+  if ($ret != 0 && !@out) {
+    debug("TLUtils::_ping_mirror_http_curl: curl failed (status $ret)\n");
+    return undef;
+  }
+  my (@ok, %seen);
+  for my $line (@out) {
+    next if ($line !~ /^PINGRESULT\s+(\d{3})\s+([0-9.]+)\s+(\S+)\s*$/);
+    my ($code, $secs, $finalurl) = ($1, $2, $3);
+    next if ($code !~ /^2/);
+    my $base = $finalurl;
+    next if ($base !~ s!\Q$suffix\E$!!);
+    $base =~ s,/*$,,;
+    next if ($seen{$base}++);
+    push @ok, [$base, $secs + 0];
+  }
+  return \@ok;
+}
+
 sub give_nearest_ctan_mirror_base {
   my (%opts) = @_;
   require Time::HiRes;
@@ -5449,10 +5502,18 @@ sub give_nearest_ctan_mirror_base {
     tlwarn("TLUtils::give_nearest_ctan_mirror_base: no mirrors in ctan-mirrors.pl\n");
     return undef;
   }
-  info("Pinging " . scalar(@bases) . " CTAN mirrors (TCP connect, $jobs parallel, "
+  my $method = (defined($::progs{'curl'}) && $::progs{'curl'} ne '')
+               ? "curl HTTP" : "TCP connect";
+  info("Pinging " . scalar(@bases) . " CTAN mirrors ($method, $jobs parallel, "
        . "${timeout}s timeout) to find the nearest one...\n");
   my $start = Time::HiRes::time();
-  my $res = _ping_mirror_base_list(\@bases, $timeout, $jobs);
+  my $res;
+  if ($method eq "curl HTTP") {
+    $res = _ping_mirror_http_curl(\@bases, $timeout, $jobs);
+  }
+  if (!defined($res) || !@$res) {
+    $res = _ping_mirror_base_list(\@bases, $timeout, $jobs);
+  }
   my $elapsed = Time::HiRes::time() - $start;
   my @ok = sort { $a->[1] <=> $b->[1] || $a->[0] cmp $b->[0] } @$res;
   if (!@ok) {
