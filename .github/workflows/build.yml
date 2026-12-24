@@ -5,9 +5,14 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag của release cần tạo (để trống nếu chỉ build)"
+        required: false
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -45,3 +50,28 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          notes="Bản cài TeX Live tải đa luồng (tối đa 16 luồng, tùy chọn -threads/-j).
+
+          - texlive-installer-parallel.zip: gói cài đặt cho Windows và Unix (giải nén, chạy install-tl-windows.bat hoặc ./install-tl).
+          - texlive-installer-parallel.tar.gz: gói cho Unix.
+          - SHA256SUMS: mã kiểm tra SHA-256."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "TeX Live parallel installer $TAG" \
+              --notes "$notes"
+          fi
