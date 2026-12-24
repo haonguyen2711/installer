@@ -1,0 +1,47 @@
+name: Build parallel installer
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build installer archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Check Perl syntax and installer options
+        run: |
+          perl -I tlpkg -c install-tl
+          perl -I tlpkg -c tlpkg/TeXLive/TLUtils.pm
+          perl -I tlpkg -c tlpkg/TeXLive/TLConfig.pm
+          ./install-tl -threads 4 -print-platform
+
+      - name: Build installer archives
+        run: |
+          set -euo pipefail
+          name="texlive-installer-parallel"
+          mkdir -p dist
+          zip -r -q "dist/${name}.zip" . \
+            -x '.git/*' '.github/*' 'dist/*'
+          tar --exclude='./.git' --exclude='./.github' --exclude='./dist' \
+            -czf "dist/${name}.tar.gz" .
+          (cd dist && sha256sum "${name}.zip" "${name}.tar.gz" > SHA256SUMS)
+          ls -lh dist
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: texlive-installer-parallel
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
